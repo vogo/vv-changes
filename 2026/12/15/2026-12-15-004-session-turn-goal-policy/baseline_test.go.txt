@@ -1,0 +1,63 @@
+package dispatches
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	model "github.com/vogo/largemodel/model"
+	"github.com/vogo/largemodel/schema"
+	"github.com/vogo/vage/session/goal"
+	"github.com/vogo/vage/session/tree"
+)
+
+// These assertions describe the pre-refactor baseline, not desired behavior.
+func TestP0Baseline(t *testing.T) {
+	const proto = schema.ProtocolOpenAIChat
+	for _, tc := range []struct{ name, input, change string }{
+		{"negation", "不要暂停当前任务", `{"op":"pause","id":%q}`},
+		{"refine", "这个目标的状态如何？", `{"op":"refine","id":%q,"objective":"changed"}`},
+		{"replace", "将当前目标换成整理报告", `{"op":"replace","id":%q,"title":"report"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := tree.NewMapTreeStore()
+			ro := true
+			r, err := s.Apply(t.Context(), "s", tree.Batch{RequestID: "seed", Changes: []tree.Change{{Op: "create", Title: "original", ReadOnly: &ro}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := fmt.Sprintf(`{"work":true,"changes":[`+tc.change+`]}`, r.ID)
+			d := Dispatcher{goals: s, llm: &model.CallerFunc{Proto: proto, Chat: func(context.Context, *model.Request) (*model.Response, error) {
+				return &model.Response{Message: schema.NewTextMessage(proto, schema.RoleAssistant, reply)}, nil
+			}}}
+			ctx, done, err := d.goalTurn(t.Context(), &schema.RunRequest{SessionID: "s", Messages: []schema.Message{schema.NewUserMessage(proto, tc.input)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer done()
+			scope, _ := goal.FromContext(ctx)
+			n := scope.Tree.Nodes[r.ID]
+			t.Logf("version=%d old_status=%s old_objective=%s scope_read_only=%t", scope.Tree.Version, n.Status, n.Goal.Objective, scope.ReadOnly())
+			if scope.Tree.Version != 2 || (tc.name == "negation" && n.Status != tree.StatusPaused) || (tc.name == "refine" && n.Goal.Objective != "changed") || (tc.name == "replace" && scope.ReadOnly()) {
+				t.Fatal("baseline changed")
+			}
+		})
+	}
+}
+
+func TestP0BaselineScope(t *testing.T) {
+	s := tree.NewMapTreeStore()
+	d := Dispatcher{goals: s}
+	_, release, err := s.Lease(t.Context(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx := goal.WithScope(t.Context(), goal.Scope{Tree: &tree.SessionTree{SessionID: "s"}})
+	_, done, err := d.goalTurn(ctx, &schema.RunRequest{SessionID: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	t.Log("goalTurn accepted scope despite another context owning the lease")
+}
