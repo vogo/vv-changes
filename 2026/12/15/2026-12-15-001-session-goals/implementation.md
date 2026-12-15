@@ -25,3 +25,11 @@
 - 在 go.work 下运行 go test ./vage/... ./vv/...，117 个包通过。7 个相关包的 Goal 用例通过 -race，两个模块 golangci-lint 各 0 项，vage 474 个文件通过 Apache header 检查，vv 构建通过。
 - 本地编译 CLI，临时项目中分进程创建、暂停、修订、取消、恢复。用模拟 OpenAI Chat 端点运行两次 -p，中间独立进程查询目标。首次解析后主请求带目标，第二次“继续”复用目标且不再调用解析器。
 - 两处既有 CLI/MCP 取消测试补充返回错误断言。没有连接真实外部模型进行自然语言准确率、成本或延迟评测。
+
+## v0.2.0 默认值更新
+
+vv 的 Session、SessionTree、Goals 和 orchestrate.write_tree 默认开启。早期提案与首版实现中的默认关闭策略仅适用于升级前的版本。vv 依赖 [vage v0.14.1](https://github.com/vogo/vage/releases/tag/v0.14.1)。
+
+- 保留 YAML 显式关闭和已有环境变量覆盖。关闭 Session 或树会连带关闭未配置的下级能力。已有 Interrupt 或树向量索引配置未显式开启 Goals 时，保留原模式。
+- 旧树仍需显式升级。单次 Dispatcher 请求没有 SessionID 时使用独立 ID，跨轮恢复需指定同一 ID。低层 setup.New 未注入树存储时不强制装配隐式开启的 Goals。
+- 复测配置保存再读取、单轮 ID 隔离、只指定数据目录时跨进程创建与列出目标。关闭 go.work 后通过依赖校验、43 个包测试与 lint。
